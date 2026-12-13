@@ -1,0 +1,438 @@
+<div class="hud-app-shell">
+  <!-- Top Command Header -->
+  <header class="hud-header">
+    <div class="header-brand">
+      <div class="brand-badge">BEY-OS v21.4</div>
+      <h1>BEYBLADE BATTLE HUD STUDIO</h1>
+    </div>
+
+    <div class="header-actions">
+      <button
+        type="button"
+        class="btn-secondary"
+        (click)="swapBeyblades()"
+        [disabled]="exportMode() === 'single'"
+        title="Swap Beyblade 1 and Beyblade 2"
+      >
+        ⇄ Swap Sides
+      </button>
+      <button type="button" class="btn-primary" (click)="exportPng()">
+        ⬇ Export Transparent PNG
+      </button>
+    </div>
+  </header>
+
+  <div class="hud-workspace">
+    <!-- Left Control Panel -->
+    <aside class="control-sidebar">
+      <!-- 1. Output Canvas Format -->
+      <section class="panel-block">
+        <div class="block-title">01 // OUTPUT FORMAT &amp; LAYOUT</div>
+
+        <div class="mode-grid">
+          <button
+            type="button"
+            class="mode-btn"
+            [class.active]="exportMode() === 'single'"
+            (click)="setMode('single')"
+          >
+            <span class="mode-name">Single Card</span>
+            <span class="mode-res">1080 × 540</span>
+          </button>
+          <button
+            type="button"
+            class="mode-btn"
+            [class.active]="exportMode() === 'vertical'"
+            (click)="setMode('vertical')"
+          >
+            <span class="mode-name">Vertical Video</span>
+            <span class="mode-res">1080 × 1920</span>
+          </button>
+          <button
+            type="button"
+            class="mode-btn"
+            [class.active]="exportMode() === 'horizontal'"
+            (click)="setMode('horizontal')"
+          >
+            <span class="mode-name">Horizontal</span>
+            <span class="mode-res">1920 × 1080</span>
+          </button>
+        </div>
+
+        <!-- Single Card Target Selector -->
+        @if (exportMode() === 'single') {
+          <div class="sub-control">
+            <label>Card Slot to Render</label>
+            <div class="segmented-row">
+              <button
+                type="button"
+                [class.active]="singleCardTarget() === 1"
+                (click)="selectSingleCard(1)"
+              >
+                Beyblade 01
+              </button>
+              <button
+                type="button"
+                [class.active]="singleCardTarget() === 2"
+                (click)="selectSingleCard(2)"
+              >
+                Beyblade 02
+              </button>
+            </div>
+          </div>
+        }
+
+        <!-- Horizontal Corner Placement Selector -->
+        @if (exportMode() === 'horizontal') {
+          <div class="sub-control">
+            <label>1920×1080 Corner Placement</label>
+            <div class="corner-grid">
+              <button
+                type="button"
+                [class.active]="horizontalPreset() === 'top-left-bottom-right'"
+                (click)="horizontalPreset.set('top-left-bottom-right')"
+              >
+                Diagonal (TL / BR)
+              </button>
+              <button
+                type="button"
+                [class.active]="horizontalPreset() === 'top-corners'"
+                (click)="horizontalPreset.set('top-corners')"
+              >
+                Top Corners
+              </button>
+              <button
+                type="button"
+                [class.active]="horizontalPreset() === 'bottom-corners'"
+                (click)="horizontalPreset.set('bottom-corners')"
+              >
+                Bottom Corners
+              </button>
+              <button
+                type="button"
+                [class.active]="horizontalPreset() === 'left-right-edges'"
+                (click)="horizontalPreset.set('left-right-edges')"
+              >
+                Left &amp; Right Edges
+              </button>
+            </div>
+          </div>
+        }
+
+        <!-- Global Typography -->
+        <div class="sub-control">
+          <label for="fontSelect">HUD Typography</label>
+          <select
+            id="fontSelect"
+            class="hud-select"
+            [ngModel]="selectedFont()"
+            (ngModelChange)="selectedFont.set($event)"
+          >
+            @for (font of availableFonts; track font.value) {
+              <option [value]="font.value">{{ font.label }}</option>
+            }
+          </select>
+        </div>
+      </section>
+
+      <!-- 2. Beyblade Slot Selector -->
+      <section class="panel-block">
+        <div class="block-title">02 // COMBATANT DATA</div>
+
+        @if (exportMode() !== 'single') {
+          <div class="tab-bar">
+            <button
+              type="button"
+              class="tab-btn"
+              [class.active]="activeEditorTab() === 1"
+              (click)="activeEditorTab.set(1)"
+            >
+              <span
+                class="dot"
+                [style.background]="palettes[bey1().theme].primary"
+              ></span>
+              BEYBLADE 01
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              [class.active]="activeEditorTab() === 2"
+              (click)="activeEditorTab.set(2)"
+            >
+              <span
+                class="dot"
+                [style.background]="palettes[bey2().theme].primary"
+              ></span>
+              BEYBLADE 02
+            </button>
+          </div>
+        }
+
+        <!-- Image Side & Text Vertical Alignment -->
+        <div class="sub-control">
+          <label>Image Side</label>
+          <div class="segmented-row">
+            <button
+              type="button"
+              [class.active]="activeBey().imageSide === 'left'"
+              (click)="updateActiveBey('imageSide', 'left')"
+            >
+              Image Left
+            </button>
+            <button
+              type="button"
+              [class.active]="activeBey().imageSide === 'right'"
+              (click)="updateActiveBey('imageSide', 'right')"
+            >
+              Image Right
+            </button>
+          </div>
+        </div>
+
+        <div class="sub-control">
+          <label>Text Description Position (Aligned with Image)</label>
+          <div class="triple-row">
+            <button
+              type="button"
+              [class.active]="activeBey().textAlignment === 'top'"
+              (click)="updateActiveBey('textAlignment', 'top')"
+            >
+              Top
+            </button>
+            <button
+              type="button"
+              [class.active]="activeBey().textAlignment === 'center'"
+              (click)="updateActiveBey('textAlignment', 'center')"
+            >
+              Center
+            </button>
+            <button
+              type="button"
+              [class.active]="activeBey().textAlignment === 'bottom'"
+              (click)="updateActiveBey('textAlignment', 'bottom')"
+            >
+              Bottom
+            </button>
+          </div>
+        </div>
+
+        <!-- Show/Hide Decorative HUD Elements -->
+        <div class="sub-control">
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              [ngModel]="activeBey().showDecorations"
+              (ngModelChange)="updateActiveBey('showDecorations', $event)"
+            />
+            <span>Show HUD Frame, Grid &amp; Decorative Elements</span>
+          </label>
+        </div>
+
+        <!-- Theme Color Swatches -->
+        <div class="sub-control">
+          <label>HUD Chassis Accent</label>
+          <div class="swatch-row">
+            @for (t of themeKeys; track t) {
+              <button
+                type="button"
+                class="swatch-btn"
+                [class.active]="activeBey().theme === t"
+                [style.--swatch-color]="palettes[t].primary"
+                (click)="updateActiveBey('theme', t)"
+              >
+                <span class="swatch-core"></span>
+                {{ palettes[t].name }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- Photo Upload & Framing -->
+        <div class="sub-control">
+          <label>Beyblade Photo</label>
+          <div class="upload-row">
+            <label class="file-upload-btn">
+              <input
+                type="file"
+                accept="image/*"
+                (change)="onFileSelected($event)"
+              />
+              <span>＋ Upload Photo</span>
+            </label>
+            @if (activeBey().imageDataUrl) {
+              <button
+                type="button"
+                class="btn-danger-ghost"
+                (click)="clearImage()"
+              >
+                Clear
+              </button>
+            }
+          </div>
+
+          @if (activeBey().imageDataUrl) {
+            <div class="slider-group">
+              <div class="slider-item">
+                <span>Zoom ({{ activeBey().imageZoom | number: '1.1-1' }}x)</span>
+                <input
+                  type="range"
+                  min="0.5"
+                  max="2.5"
+                  step="0.05"
+                  [ngModel]="activeBey().imageZoom"
+                  (ngModelChange)="updateActiveBey('imageZoom', +$event)"
+                />
+              </div>
+              <div class="slider-item">
+                <span>Pan X</span>
+                <input
+                  type="range"
+                  min="-40"
+                  max="40"
+                  step="1"
+                  [ngModel]="activeBey().imageOffsetX"
+                  (ngModelChange)="updateActiveBey('imageOffsetX', +$event)"
+                />
+              </div>
+              <div class="slider-item">
+                <span>Pan Y</span>
+                <input
+                  type="range"
+                  min="-40"
+                  max="40"
+                  step="1"
+                  [ngModel]="activeBey().imageOffsetY"
+                  (ngModelChange)="updateActiveBey('imageOffsetY', +$event)"
+                />
+              </div>
+            </div>
+          }
+        </div>
+
+        <!-- Top & Bottom Labels -->
+        <div class="sub-control">
+          <label for="topLabelInput">Top Label (Beyblade Name)</label>
+          <input
+            id="topLabelInput"
+            type="text"
+            class="hud-input"
+            placeholder="e.g. SPIRAL CAPRICORN"
+            [ngModel]="activeBey().topLabel"
+            (ngModelChange)="updateActiveBey('topLabel', $event)"
+          />
+        </div>
+
+        <div class="sub-control">
+          <label for="bottomLabelInput">Bottom Label (Ratchet &amp; Bit)</label>
+          <input
+            id="bottomLabelInput"
+            type="text"
+            class="hud-input"
+            placeholder="e.g. 1-60 | METAL TAPER"
+            [ngModel]="activeBey().bottomLabel"
+            (ngModelChange)="updateActiveBey('bottomLabel', $event)"
+          />
+        </div>
+
+        <!-- Optional Frame Top Tab Label -->
+        <div class="sub-control">
+          <label for="tabBadgeInput">Optional Frame Tab Note</label>
+          <input
+            id="tabBadgeInput"
+            type="text"
+            class="hud-input"
+            placeholder="Optional tab note (Leave blank for dots)"
+            [ngModel]="activeBey().tabBadgeLabel"
+            (ngModelChange)="updateActiveBey('tabBadgeLabel', $event)"
+          />
+        </div>
+
+        <!-- Optional Weight Label & Corner Position -->
+        <div class="sub-control">
+          <label for="weightInput">Optional Weight Label</label>
+          <div class="weight-row">
+            <input
+              id="weightInput"
+              type="text"
+              class="hud-input"
+              placeholder="e.g. 60 G"
+              [ngModel]="activeBey().weightLabel"
+              (ngModelChange)="updateActiveBey('weightLabel', $event)"
+            />
+            <div class="segmented-row compact">
+              <button
+                type="button"
+                [class.active]="activeBey().weightPosition === 'bottom-left'"
+                (click)="updateActiveBey('weightPosition', 'bottom-left')"
+                title="Place weight in bottom-left corner of image"
+              >
+                Bottom-Left
+              </button>
+              <button
+                type="button"
+                [class.active]="activeBey().weightPosition === 'bottom-right'"
+                (click)="updateActiveBey('weightPosition', 'bottom-right')"
+                title="Place weight in bottom-right corner of image"
+              >
+                Bottom-Right
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Live Arena Preview -->
+    <main class="preview-stage">
+      <div class="stage-toolbar">
+        <span class="resolution-pill">
+          CANVAS: {{ canvasDimensions().width }} × {{ canvasDimensions().height }} PX (TRANSPARENT ALPHA)
+        </span>
+
+        <div class="backdrop-toggle">
+          <span>Arena Backdrop Preview:</span>
+          <button
+            type="button"
+            [class.active]="arenaBackdropPreview() === 'hex'"
+            (click)="arenaBackdropPreview.set('hex')"
+          >
+            Stadium Hex
+          </button>
+          <button
+            type="button"
+            [class.active]="arenaBackdropPreview() === 'checker'"
+            (click)="arenaBackdropPreview.set('checker')"
+          >
+            Alpha Grid
+          </button>
+          <button
+            type="button"
+            [class.active]="arenaBackdropPreview() === 'dark'"
+            (click)="arenaBackdropPreview.set('dark')"
+          >
+            Pitch Black
+          </button>
+        </div>
+      </div>
+
+      <div class="canvas-viewport">
+        <div
+          class="canvas-frame"
+          [class.bg-hex]="arenaBackdropPreview() === 'hex'"
+          [class.bg-checker]="arenaBackdropPreview() === 'checker'"
+          [class.bg-dark]="arenaBackdropPreview() === 'dark'"
+          [class.is-vertical]="exportMode() === 'vertical'"
+          [class.is-horizontal]="exportMode() === 'horizontal'"
+          [class.is-single]="exportMode() === 'single'"
+        >
+          @if (exportMode() !== 'single') {
+            <div class="arena-watermark">
+              OPEN STADIUM VIDEO ZONE (TRANSPARENT ON EXPORT)
+            </div>
+          }
+          <canvas #previewCanvas></canvas>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
