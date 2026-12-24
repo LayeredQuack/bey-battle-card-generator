@@ -1,0 +1,86 @@
+<dialog
+  #dialog
+  aria-label="Parts library"
+  [class.over]="over()"
+  (dragover)="$event.preventDefault(); over.set(true)"
+  (dragleave)="over.set(false)"
+  (drop)="dropped($event)"
+  (paste)="pasted($event)"
+>
+  <header>
+    <div class="tabs" role="group" aria-label="Kind of part">
+      @for (k of kinds; track k.kind) {
+        <button type="button" [id]="'kind-' + k.kind" [attr.aria-pressed]="kind() === k.kind" (click)="show(k.kind)">
+          {{ k.many }} <small>{{ count(k.kind) }}</small>
+        </button>
+      }
+    </div>
+    @if (count(kind()) > 8) {
+      <input type="search" class="field" aria-label="Search by name" placeholder="Search" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+    }
+    <button type="button" class="close" aria-label="Close" (click)="close()">✕</button>
+  </header>
+
+  <div class="body">
+    <div class="grid">
+      <div class="add">
+        <label>
+          <input type="file" id="add-photos" accept="image/*" multiple (change)="chosen($event)" />
+          <b>＋ Add {{ about().one.toLowerCase() }} photos</b>
+          <span>Several at once, or drop or paste them here</span>
+        </label>
+        <button type="button" class="plain" (click)="addName()">Add a name without a photo</button>
+      </div>
+
+      @for (part of shown(); track part.id) {
+        <article class="part" [class.selected]="selected() === part.id">
+          <button type="button" class="photo" [attr.aria-label]="'Use ' + (part.name || 'part without a name')" (click)="use(part)">
+            @if (part.imageDataUrl) {
+              <img [src]="part.imageDataUrl" alt="" />
+            } @else {
+              <span>No photo</span>
+            }
+          </button>
+          @if (editing().has(part.id)) {
+            <input
+              type="text"
+              class="field name"
+              [attr.aria-label]="about().one + ' name'"
+              [placeholder]="'e.g. ' + about().example"
+              [ngModel]="part.name"
+              (ngModelChange)="library.update(part.id, { name: $event })"
+              (keydown.enter)="toggleEdit(part.id)"
+            />
+            <div class="actions">
+              <label class="plain">
+                <input type="file" accept="image/*" (change)="replacePhoto(part, $event)" />
+                {{ part.imageDataUrl ? 'New photo' : 'Add photo' }}
+              </label>
+              <button type="button" class="plain danger" (click)="remove(part)">{{ removing() === part.id ? 'Really delete?' : 'Delete' }}</button>
+              <button type="button" class="plain done" (click)="toggleEdit(part.id)">Done</button>
+            </div>
+          } @else {
+            <div class="line">
+              <b [title]="part.name">{{ part.name || 'No name' }}</b>
+              <button type="button" class="plain" [attr.aria-label]="'Edit ' + part.name" (click)="toggleEdit(part.id)">Edit</button>
+            </div>
+          }
+        </article>
+      }
+    </div>
+    @if (search() && !shown().length) {
+      <p>Nothing called “{{ search() }}”.</p>
+    }
+  </div>
+
+  <footer>
+    <p role="status" [class.bad]="bad() || library.problem()">
+      {{ library.problem() || message() || 'Saved in this browser on this computer. Keep a backup of your photos.' }}
+    </p>
+    <button type="button" class="plain" id="save-backup" [disabled]="!library.parts().length" (click)="saveBackup()">Save backup</button>
+    <label class="plain">
+      <input type="file" id="load-backup" accept=".json,application/json" (change)="loadBackup($event)" />
+      Load backup
+    </label>
+  </footer>
+</dialog>

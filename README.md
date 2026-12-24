@@ -1,5 +1,19 @@
 # BattleCardGenerator
 
+Makes see-through name cards for beyblade battle videos.
+
+## Parts library
+
+Click **Blade**, **Ratchet** or **Bit** under "Parts" to add photos and name them, or to choose
+one you added before. The ratchet and the bit get their own photo on the card. A blade remembers
+the ratchet, bit and weight it had last, so choosing it fills in the whole card.
+
+The photos are kept in the browser (IndexedDB) for the address the page is opened at, not in this
+repository. Clearing the browser's data deletes them, so use **Save backup** now and then;
+**Load backup** adds what is missing, on another computer or browser too.
+
+`src/app/parts/` holds the library, `src/app/components/part-picker.component.*` its window.
+
 This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.33.
 
 ## Development server

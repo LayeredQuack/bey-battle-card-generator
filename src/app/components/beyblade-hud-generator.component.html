@@ -247,62 +247,80 @@
           </div>
         </div>
 
-        <!-- Photo Upload & Framing -->
+        <!-- Parts from the library -->
         <div class="sub-control">
-          <label>Beyblade Photo</label>
-          <div class="upload-row">
-            <label class="file-upload-btn">
-              <input
-                type="file"
-                accept="image/*"
-                (change)="onFileSelected($event)"
-              />
-              <span>＋ Upload Photo</span>
-            </label>
-            @if (activeBey().imageDataUrl) {
-              <button
-                type="button"
-                class="btn-danger-ghost"
-                (click)="clearImage()"
-              >
-                Clear
+          <label>Parts</label>
+          @for (k of partKinds; track k.kind) {
+            <div class="part-row">
+              <button type="button" class="part-slot" [id]="'choose-' + k.kind" (click)="openLibrary(k.kind)">
+                @if (library.get(partId(k.kind))?.imageDataUrl; as photo) {
+                  <img [src]="photo" alt="" />
+                } @else {
+                  <span class="empty">＋</span>
+                }
+                <span>
+                  <small>{{ k.one }}</small>
+                  {{ partId(k.kind) ? partName(k.kind) || 'No name' : 'Choose or add a photo' }}
+                </span>
               </button>
-            }
-          </div>
+              @if (partId(k.kind)) {
+                <button type="button" class="btn-danger-ghost" [attr.aria-label]="'Take the ' + k.one.toLowerCase() + ' off the card'" (click)="clearPart(k.kind)">✕</button>
+              }
+            </div>
+          }
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              id="show-parts"
+              [ngModel]="activeBey().showParts"
+              (ngModelChange)="updateActiveBey('showParts', $event)"
+            />
+            <span>Show Ratchet &amp; Bit Photos on the Card</span>
+          </label>
 
-          @if (activeBey().imageDataUrl) {
+          @if (framed(); as part) {
             <div class="slider-group">
+              @if (framable().length > 1) {
+                <div class="triple-row" role="group" aria-label="Photo to frame">
+                  @for (k of framable(); track k.kind) {
+                    <button type="button" [class.active]="part.kind === k.kind" (click)="framingChoice.set(k.kind)">{{ k.one }}</button>
+                  }
+                </div>
+              }
               <div class="slider-item">
-                <span>Zoom ({{ activeBey().imageZoom | number: '1.1-1' }}x)</span>
+                <span>Zoom ({{ part.imageZoom | number: '1.1-1' }}x)</span>
                 <input
                   type="range"
+                  aria-label="Zoom"
                   min="0.5"
                   max="2.5"
                   step="0.05"
-                  [ngModel]="activeBey().imageZoom"
-                  (ngModelChange)="updateActiveBey('imageZoom', +$event)"
+                  [ngModel]="part.imageZoom"
+                  (ngModelChange)="frame({ imageZoom: +$event })"
                 />
               </div>
               <div class="slider-item">
                 <span>Pan X</span>
                 <input
                   type="range"
+                  aria-label="Pan X"
                   min="-40"
                   max="40"
                   step="1"
-                  [ngModel]="activeBey().imageOffsetX"
-                  (ngModelChange)="updateActiveBey('imageOffsetX', +$event)"
+                  [ngModel]="part.imageOffsetX"
+                  (ngModelChange)="frame({ imageOffsetX: +$event })"
                 />
               </div>
               <div class="slider-item">
                 <span>Pan Y</span>
                 <input
                   type="range"
+                  aria-label="Pan Y"
                   min="-40"
                   max="40"
                   step="1"
-                  [ngModel]="activeBey().imageOffsetY"
-                  (ngModelChange)="updateActiveBey('imageOffsetY', +$event)"
+                  [ngModel]="part.imageOffsetY"
+                  (ngModelChange)="frame({ imageOffsetY: +$event })"
                 />
               </div>
             </div>
@@ -436,3 +454,5 @@
     </main>
   </div>
 </div>
+
+<app-part-picker (picked)="usePart($event)" />

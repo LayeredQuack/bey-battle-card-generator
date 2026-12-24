@@ -4,12 +4,17 @@ import {
   ViewChild,
   AfterViewInit,
   signal,
+  untracked,
   computed,
   effect,
+  inject,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Part, PART_KINDS, PartKind, splitLabel, withPart } from '../parts/part';
+import { PartLibraryService } from '../parts/part-library.service';
+import { PartPickerComponent } from './part-picker.component';
 
 export type ExportMode = 'single' | 'vertical' | 'horizontal';
 export type HorizontalCornerPreset =
@@ -37,6 +42,15 @@ export interface BeybladeCardConfig {
   imageZoom: number;
   imageOffsetX: number;
   imageOffsetY: number;
+  bladeId: string | null; // in the parts library
+  ratchetId: string | null;
+  bitId: string | null;
+  showParts: boolean; // photos of the ratchet and the bit
+}
+
+interface PartTile {
+  name: string;
+  part: Part | undefined;
 }
 
 interface ThemePalette {
@@ -98,10 +112,16 @@ const THEME_PALETTES: Record<HudTheme, ThemePalette> = {
   },
 };
 
+/** What the cards say before anything is filled in. */
+const EXAMPLES = {
+  1: { topLabel: 'SPIRAL CAPRICORN', bottomLabel: '1-60 | METAL TAPER', weightLabel: '60 G' },
+  2: { topLabel: 'TALON PTERA', bottomLabel: '1-70 | TAPER', weightLabel: '' },
+};
+
 @Component({
   selector: 'app-beyblade-hud-generator',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PartPickerComponent],
   templateUrl: './beyblade-hud-generator.component.html',
   styleUrl: './beyblade-hud-generator.component.less',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -130,9 +150,7 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
 
   bey1 = signal<BeybladeCardConfig>({
     id: 1,
-    topLabel: 'SPIRAL CAPRICORN',
-    bottomLabel: '1-60 | METAL TAPER',
-    weightLabel: '60 G',
+    ...EXAMPLES[1],
     weightPosition: 'bottom-right',
     tabBadgeLabel: '',
     theme: 'cyan',
@@ -143,13 +161,15 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     imageZoom: 1,
     imageOffsetX: 0,
     imageOffsetY: 0,
+    bladeId: null,
+    ratchetId: null,
+    bitId: null,
+    showParts: true,
   });
 
   bey2 = signal<BeybladeCardConfig>({
     id: 2,
-    topLabel: 'TALON PTERA',
-    bottomLabel: '1-70 | TAPER',
-    weightLabel: '',
+    ...EXAMPLES[2],
     weightPosition: 'bottom-left',
     tabBadgeLabel: '',
     theme: 'magenta',
@@ -160,9 +180,18 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     imageZoom: 1,
     imageOffsetX: 0,
     imageOffsetY: 0,
+    bladeId: null,
+    ratchetId: null,
+    bitId: null,
+    showParts: true,
   });
 
+  readonly library = inject(PartLibraryService);
+  readonly partKinds = PART_KINDS;
+  @ViewChild(PartPickerComponent) picker!: PartPickerComponent;
+
   private loadedImages = new Map<string, HTMLImageElement>();
+  private backgrounds = new Map<string, string | null>();
 
   canvasDimensions = computed(() => {
     const mode = this.exportMode();
@@ -183,8 +212,45 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
       this.selectedFont();
       this.bey1();
       this.bey2();
+      this.library.parts();
       this.renderCanvas();
     });
+    // What is changed in the library changes on the cards too.
+    effect(() => {
+      const parts = this.library.byId();
+      untracked(() => [this.bey1, this.bey2].forEach((bey) => bey.update((card) => this.synced(card, parts))));
+      this.names = new Map([...parts.values()].map((part) => [part.id, part.name]));
+    });
+  }
+
+  /** The names the parts had before the last change. */
+  private names = new Map<string, string>();
+
+  private synced(card: BeybladeCardConfig, parts: Map<string, Part>): BeybladeCardConfig {
+    const now = { ...card };
+    for (const { kind } of PART_KINDS) {
+      const id = card[`${kind}Id`];
+      if (!id) continue;
+      const part = parts.get(id);
+      if (!part) {
+        now[`${kind}Id`] = null; // deleted
+        if (kind === 'blade') now.imageDataUrl = null;
+        continue;
+      }
+      const before = this.names.get(id);
+      const renamed = before !== undefined && before !== part.name;
+      if (kind === 'blade') {
+        if (renamed && card.topLabel === before) now.topLabel = part.name;
+        now.imageDataUrl = part.imageDataUrl;
+        now.imageZoom = part.imageZoom;
+        now.imageOffsetX = part.imageOffsetX;
+        now.imageOffsetY = part.imageOffsetY;
+      } else if (renamed && splitLabel(card.bottomLabel)[kind] === before.trim()) {
+        now.bottomLabel = withPart(now.bottomLabel, kind, part.name);
+      }
+    }
+    const keys = Object.keys(now) as (keyof BeybladeCardConfig)[];
+    return keys.every((key) => now[key] === card[key]) ? card : now;
   }
 
   ngAfterViewInit(): void {
@@ -210,37 +276,110 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     key: K,
     value: BeybladeCardConfig[K]
   ): void {
-    if (this.activeEditorTab() === 1) {
-      this.bey1.update((prev) => ({ ...prev, [key]: value }));
-    } else {
-      this.bey2.update((prev) => ({ ...prev, [key]: value }));
-    }
+    this.changeActiveBey({ [key]: value });
   }
 
-  onFileSelected(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    if (!input.files || input.files.length === 0) return;
+  private changeActiveBey(change: Partial<BeybladeCardConfig>): void {
+    const bey = this.activeEditorTab() === 1 ? this.bey1 : this.bey2;
+    bey.update((prev) => ({ ...prev, ...change }));
 
-    const file = input.files[0];
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      const img = new Image();
-      img.onload = () => {
-        this.loadedImages.set(dataUrl, img);
-        this.updateActiveBey('imageDataUrl', dataUrl);
-        this.updateActiveBey('imageZoom', 1);
-        this.updateActiveBey('imageOffsetX', 0);
-        this.updateActiveBey('imageOffsetY', 0);
+    if (['ratchetId', 'bitId', 'bottomLabel', 'weightLabel'].some((key) => key in change)) this.remember(bey());
+  }
+
+  /** The blade remembers what it is combined with, for the next time. */
+  private remember({ bladeId, ratchetId, bitId, bottomLabel, weightLabel }: BeybladeCardConfig): void {
+    if (bladeId) void this.library.update(bladeId, { combo: { ratchetId, bitId, bottomLabel, weightLabel } });
+  }
+
+  partId(kind: PartKind): string | null {
+    return this.activeBey()[`${kind}Id`];
+  }
+
+  partName(kind: PartKind): string {
+    const card = this.activeBey();
+    return kind === 'blade' ? card.topLabel : splitLabel(card.bottomLabel)[kind];
+  }
+
+  openLibrary(kind: PartKind): void {
+    this.picker.open(kind, this.partId(kind));
+  }
+
+  usePart(part: Part): void {
+    let card = this.activeBey();
+    // The text of the example does not belong to the user's own parts.
+    if (!card.bladeId && !card.ratchetId && !card.bitId) {
+      const example = EXAMPLES[card.id];
+      card = {
+        ...card,
+        bottomLabel: card.bottomLabel === example.bottomLabel ? '' : card.bottomLabel,
+        weightLabel: card.weightLabel === example.weightLabel ? '' : card.weightLabel,
       };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-    input.value = '';
+    }
+    if (part.kind !== 'blade') {
+      const { weightLabel } = card;
+      const bottomLabel = withPart(card.bottomLabel, part.kind, part.name);
+      this.changeActiveBey({ [`${part.kind}Id`]: part.id, bottomLabel, weightLabel });
+      return;
+    }
+    const { imageDataUrl, imageZoom, imageOffsetX, imageOffsetY, combo } = part;
+    let { ratchetId, bitId, bottomLabel } = combo ?? card;
+    // By their names of today; what was deleted since is only a text.
+    const ratchet = this.library.get(ratchetId);
+    const bit = this.library.get(bitId);
+    if (ratchet) bottomLabel = withPart(bottomLabel, 'ratchet', ratchet.name);
+    if (bit) bottomLabel = withPart(bottomLabel, 'bit', bit.name);
+    this.changeActiveBey({
+      bladeId: part.id,
+      topLabel: part.name,
+      imageDataUrl,
+      imageZoom,
+      imageOffsetX,
+      imageOffsetY,
+      ratchetId: ratchet?.id ?? null,
+      bitId: bit?.id ?? null,
+      bottomLabel,
+      // The weight is that of another beyblade.
+      weightLabel: combo?.weightLabel ?? (card.bladeId ? '' : card.weightLabel),
+    });
   }
 
-  clearImage(): void {
-    this.updateActiveBey('imageDataUrl', null);
+  /** The parts on the card that have a photo to frame. */
+  framable = computed(() =>
+    PART_KINDS.filter(({ kind }) => this.library.get(this.activeBey()[`${kind}Id`])?.imageDataUrl)
+  );
+  framingChoice = signal<PartKind>('blade');
+  framed = computed(() => {
+    const kinds = this.framable().map((k) => k.kind);
+    const kind = kinds.includes(this.framingChoice()) ? this.framingChoice() : kinds[0];
+    return kind && this.library.get(this.activeBey()[`${kind}Id`]);
+  });
+
+  frame(change: Partial<Pick<Part, 'imageZoom' | 'imageOffsetX' | 'imageOffsetY'>>): void {
+    const part = this.framed();
+    if (part) void this.library.update(part.id, change);
+  }
+
+  /** Takes a part off the card. It stays in the library. */
+  clearPart(kind: PartKind): void {
+    if (kind === 'blade') this.changeActiveBey({ bladeId: null, imageDataUrl: null, topLabel: '' });
+    else
+      this.changeActiveBey({
+        [`${kind}Id`]: null,
+        bottomLabel: withPart(this.activeBey().bottomLabel, kind, ''),
+      });
+  }
+
+  /** The picture, or null while it is loading; then the card is drawn again. */
+  private imageOf(dataUrl: string | null | undefined): HTMLImageElement | null {
+    if (!dataUrl) return null;
+    let img = this.loadedImages.get(dataUrl);
+    if (!img) {
+      img = new Image();
+      img.onload = () => this.renderCanvas();
+      img.src = dataUrl;
+      this.loadedImages.set(dataUrl, img);
+    }
+    return img.complete && img.naturalWidth ? img : null;
   }
 
   swapBeyblades(): void {
@@ -376,6 +515,8 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     const baseH = (h / w) * 1080;
     const cut = 34;
 
+    const parts = this.partTiles(config);
+
     if (config.showDecorations) {
       // 1. Main Outer Metallic Bezel & Inner Dark Screen
       ctx.save();
@@ -427,7 +568,7 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
 
       // 3. Corner Neon Accent Brackets & Telemetry Widgets
       this.drawCornerAccents(ctx, baseW, baseH, palette);
-      this.drawTelemetryWidgets(ctx, baseW, baseH, palette, imageSide);
+      this.drawTelemetryWidgets(ctx, baseW, baseH, palette, imageSide, parts.length > 0);
     }
 
     // 4. Label Banners (Top & Bottom Pills) positioned by textAlignment
@@ -447,7 +588,22 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
       topBannerY = Math.max(48, baseH - totalStackHeight - 55);
     }
 
-    const bottomBannerY = topBannerY + bannerGap;
+    // 5. Beyblade Image Frame Module aligned with textAlignment
+    const frameW = 395;
+    const frameH = 385;
+    const frameX = imageSide === 'left' ? 48 : baseW - frameW - 48;
+
+    let frameY: number;
+    if (config.textAlignment === 'top') {
+      frameY = 62;
+    } else if (config.textAlignment === 'center') {
+      frameY = Math.max(46, (baseH - frameH) / 2);
+    } else {
+      frameY = Math.max(46, baseH - frameH - 46);
+    }
+
+    // With photos of the ratchet and the bit, the name goes to the top of the frame and they fill the rest.
+    if (parts.length) topBannerY = frameY + 6;
 
     this.drawLabelBanner(
       ctx,
@@ -462,31 +618,26 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
       config.showDecorations
     );
 
-    this.drawLabelBanner(
-      ctx,
-      bannerX,
-      bottomBannerY,
-      bannerW,
-      bottomBannerHeight,
-      config.bottomLabel,
-      palette,
-      imageSide,
-      false,
-      config.showDecorations
-    );
-
-    // 5. Beyblade Image Frame Module aligned with textAlignment
-    const frameW = 395;
-    const frameH = 385;
-    const frameX = imageSide === 'left' ? 48 : baseW - frameW - 48;
-
-    let frameY: number;
-    if (config.textAlignment === 'top') {
-      frameY = 62;
-    } else if (config.textAlignment === 'center') {
-      frameY = Math.max(46, (baseH - frameH) / 2);
+    if (parts.length) {
+      const top = topBannerY + topBannerHeight + 20;
+      const gap = 20;
+      const tileW = (bannerW - gap * (parts.length - 1)) / parts.length;
+      parts.forEach((tile, i) =>
+        this.drawPartTile(ctx, bannerX + i * (tileW + gap), top, tileW, frameY + frameH - top, tile, palette)
+      );
     } else {
-      frameY = Math.max(46, baseH - frameH - 46);
+      this.drawLabelBanner(
+        ctx,
+        bannerX,
+        topBannerY + bannerGap,
+        bannerW,
+        bottomBannerHeight,
+        config.bottomLabel,
+        palette,
+        imageSide,
+        false,
+        config.showDecorations
+      );
     }
 
     this.drawBeybladePhotoFrame(
@@ -545,14 +696,15 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     w: number,
     h: number,
     palette: ThemePalette,
-    imageSide: ImageSide
+    imageSide: ImageSide,
+    hasParts: boolean // they are where the row of dots would be
   ): void {
     ctx.save();
     ctx.fillStyle = palette.primary;
 
     const eqX = imageSide === 'left' ? 485 : 350;
     const eqY = imageSide === 'left' ? 305 : 225;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 10 && !hasParts; i++) {
       ctx.globalAlpha = i < 7 ? 0.95 : 0.3;
       ctx.fillRect(eqX + i * 22, eqY, 14, 14);
     }
@@ -683,6 +835,124 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     ctx.restore();
   }
 
+  /** The ratchet and the bit, if there is a photo of one of them at least. */
+  private partTiles(config: BeybladeCardConfig): PartTile[] {
+    if (!config.showParts) return [];
+    const names = splitLabel(config.bottomLabel);
+    const tiles = (['ratchet', 'bit'] as const).map((kind) => ({
+      name: names[kind],
+      part: this.library.get(config[`${kind}Id`]),
+    }));
+    if (!tiles.some((t) => t.part?.imageDataUrl)) return [];
+    return tiles.filter((t) => t.name || t.part?.imageDataUrl);
+  }
+
+  /** A photo of a part with its name over the lower edge. Without a photo, only the name. */
+  private drawPartTile(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    { name, part }: PartTile,
+    palette: ThemePalette
+  ): void {
+    ctx.save();
+    this.traceChamferedRect(ctx, x, y, w, h, 18);
+    ctx.fillStyle = '#009cb8';
+    ctx.strokeStyle = '#5ef7ff';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = 'rgba(0, 240, 255, 0.4)';
+    ctx.shadowBlur = 12;
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    const pad = 12;
+    const [ix, iy, iw, ih] = [x + pad, y + pad, w - pad * 2, h - pad * 2];
+    const labelH = name ? 52 : 0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ix, iy, iw, ih);
+    ctx.clip();
+    ctx.fillStyle = '#0a131c';
+    ctx.fillRect(ix, iy, iw, ih);
+
+    const img = this.imageOf(part?.imageDataUrl);
+    if (img && part) {
+      // On a plain background all of the part is shown, else the photo fills the tile.
+      const plain = this.backgroundOf(img);
+      const seen = ih - labelH;
+      if (plain) {
+        ctx.fillStyle = plain;
+        ctx.fillRect(ix, iy, iw, ih);
+      }
+      const fit = plain ? Math.min : Math.max;
+      const scale = fit(iw / img.width, seen / img.height) * part.imageZoom;
+      const [dw, dh] = [img.width * scale, img.height * scale];
+      ctx.drawImage(
+        img,
+        ix + (iw - dw) / 2 + (part.imageOffsetX / 100) * iw,
+        iy + (seen - dh) / 2 + (part.imageOffsetY / 100) * seen,
+        dw,
+        dh
+      );
+    }
+
+    if (name) {
+      const hasPhoto = !!part?.imageDataUrl;
+      const top = hasPhoto ? iy + ih - labelH : iy;
+      const height = hasPhoto ? labelH : ih;
+      const fill = ctx.createLinearGradient(ix, top, ix + iw, top + height);
+      fill.addColorStop(0, '#043c4d');
+      fill.addColorStop(0.5, '#075870');
+      fill.addColorStop(1, '#043c4d');
+      ctx.fillStyle = fill;
+      ctx.fillRect(ix, top, iw, height);
+      if (hasPhoto) {
+        ctx.fillStyle = palette.pillBorder;
+        ctx.fillRect(ix, top, iw, 3);
+      }
+      const text = name.toUpperCase();
+      const setFont = (size: number) => (ctx.font = `700 ${size}px "${this.selectedFont()}", sans-serif`);
+      let size = 35;
+      setFont(size);
+      while (ctx.measureText(text).width > iw - 20 && size > 16) setFont(--size);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 3;
+      ctx.fillText(text, ix + iw / 2, top + height / 2 + 3);
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = '#022630';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(ix, iy, iw, ih);
+    ctx.restore();
+  }
+
+  /** The colour behind a part if its photo has a plain or see-through background, else null. */
+  private backgroundOf(img: HTMLImageElement): string | null {
+    let found = this.backgrounds.get(img.src);
+    if (found === undefined) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+      ctx.drawImage(img, 0, 0, 16, 16);
+      const corners = [[0, 0], [15, 0], [0, 15], [15, 15]].map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
+      const apart = Math.max(...[0, 1, 2].map((c) => Math.max(...corners.map((p) => p[c])) - Math.min(...corners.map((p) => p[c]))));
+      if (corners.every((p) => p[3] < 128)) found = '#0a131c';
+      else if (corners.every((p) => p[3] > 250) && apart < 14)
+        found = `rgb(${[0, 1, 2].map((c) => Math.round(corners.reduce((sum, p) => sum + p[c], 0) / 4)).join(' ')})`;
+      else found = null;
+      this.backgrounds.set(img.src, found);
+    }
+    return found;
+  }
+
   private drawBeybladePhotoFrame(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -743,9 +1013,7 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
     ctx.fillStyle = '#0a131c';
     ctx.fillRect(imgX, imgY, imgW, imgH);
 
-    const img = config.imageDataUrl
-      ? this.loadedImages.get(config.imageDataUrl)
-      : null;
+    const img = this.imageOf(config.imageDataUrl);
 
     if (img) {
       const baseScale = Math.max(imgW / img.width, imgH / img.height);
@@ -780,7 +1048,7 @@ export class BeybladeHudGeneratorComponent implements AfterViewInit {
       ctx.font = `600 20px "${this.selectedFont()}", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('UPLOAD BEYBLADE PHOTO', cx, cy + 115);
+      ctx.fillText('CHOOSE A BLADE', cx, cy + 115);
     }
 
     ctx.restore();
